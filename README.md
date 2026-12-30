@@ -14,8 +14,9 @@ way.
 
 **This is very much a work in progress.** It cannot train or run a model
 yet. So far it has the plain U-Net (no spacing conditioning, deep
-supervision, strip pooling or dropout yet) and a converter that copies the
-weights of a trained Keras model into it. Use
+supervision, strip pooling or dropout yet), a converter that copies the
+weights of a trained Keras model into it, and the losses (cross-entropy,
+Dice plus cross-entropy, deep supervision and voxel weights). Use
 [deepvoid](https://github.com/skumagai3/deepvoid) for real work.
 
 ## What comes from `deepvoid`
@@ -38,6 +39,8 @@ NumPy and SciPy (not all are imported here yet):
 | `inputs`, `preprocess` | building and normalizing model inputs |
 | `config` | reading run configs and their defaults |
 | `split`, `curriculum` | train/validation/test slabs, sampling across inputs |
+| `run_setup` | a training run's data, split, normalization and targets |
+| `scoring` | scoring a run's test region from a prediction function |
 | `predict` | predicting a whole volume in overlapping crops |
 | `evaluate`, `calibrate` | scores (MCC, F1, confusion matrices) and calibration of the class scores |
 | `stopping` | early stopping |
