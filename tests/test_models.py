@@ -48,3 +48,17 @@ def test_unet_output_and_divisibility():
     assert model(torch.randn(1, 2, 8, 8, 8)).shape == (1, 4, 8, 8, 8)
     with pytest.raises(ValueError):
         model(torch.randn(1, 2, 10, 10, 10))
+
+
+def test_strip_average_leaves_padding_out_even_past_the_edge():
+    """Window of 5 cells along z on features 2 or 6 cells long, against a direct average."""
+    from deepvoid_torch.models import StripContext
+    block = StripContext(1, ["z"], 5)
+    seen = {}
+    block.conv_z.forward = lambda t: seen.setdefault("pooled", t)      # capture the average
+    for side in (2, 6):
+        seen.clear()
+        x = torch.randn(1, 1, 3, 3, side)
+        block(x)
+        ref = torch.stack([x[..., max(0, k - 2):k + 3].mean(-1) for k in range(side)], dim=-1)
+        assert torch.allclose(seen["pooled"], ref, atol=1e-6)

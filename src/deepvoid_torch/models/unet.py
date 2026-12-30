@@ -69,8 +69,9 @@ class StripContext(nn.Module):
     other two axes by a 3x3 convolution. The strips are summed, passed
     through a ReLU and a 1x1x1 convolution that starts at zero, and added to
     the input, so the block starts as the identity. The average leaves the
-    padding out, as Keras's "same" average pooling does; ``length`` must be
-    odd (``deepvoid.config.check_strip_pool``).
+    padding out, as Keras's "same" average pooling does, also when the window
+    is longer than the features; ``length`` must be odd
+    (``deepvoid.config.check_strip_pool``).
     """
 
     def __init__(self, channels: int, axes, length: int):
@@ -88,11 +89,18 @@ class StripContext(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         s = 0
+        ones = torch.ones((1, 1) + x.shape[2:], dtype=x.dtype, device=x.device)
         for axis in self.axes:
             window = tuple(self.length if a == axis else 1 for a in "xyz")
-            padding = tuple(w // 2 for w in window)
-            pooled = F.avg_pool3d(x, window, stride=1, padding=padding, count_include_pad=False)
-            s = s + self.get_submodule(f"conv_{axis}")(pooled)
+            half = self.length // 2
+            pad = [0, 0, 0, 0, 0, 0]               # F.pad order: z, y, x, each (before, after)
+            pad[2 * (2 - "xyz".index(axis)):2 * (2 - "xyz".index(axis)) + 2] = [half, half]
+            # Sum over the window of the zero-padded features, divided by the number of
+            # real cells in it. PyTorch's own count_include_pad=False does the same but
+            # refuses a window longer than the features, which Keras allows.
+            total = F.avg_pool3d(F.pad(x, pad), window, stride=1)
+            count = F.avg_pool3d(F.pad(ones, pad), window, stride=1)
+            s = s + self.get_submodule(f"conv_{axis}")(total / count)
         return x + self.out(torch.relu(s))
 
 

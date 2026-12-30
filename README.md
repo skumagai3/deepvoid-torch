@@ -12,14 +12,13 @@ way.
 
 ## Status
 
-**This is very much a work in progress.** It cannot train or run a model
-yet. So far it has the U-Net with spacing conditioning, dropout, strip
-pooling and deep supervision (no line-of-sight conditioning, distance or
-instance heads yet), a converter that copies the
-weights of a trained Keras model into it, the losses (cross-entropy,
-Dice plus cross-entropy, deep supervision and voxel weights), and the crop
-sampler for slab splits (no wedges or line-of-sight channels yet). Use
-[deepvoid](https://github.com/skumagai3/deepvoid) for real work.
+**This is very much a work in progress.** It can train and score runs on a
+periodic box split into slabs, from the same configs as `deepvoid`, but no
+PyTorch run has been compared with a Keras run yet. Not ported yet: wedge
+splits and line-of-sight channels, survey masks, the distance and instance
+heads, clDice, distillation, starting from another run (`init_from`), UNETR
+and the subcube protocols. A config that asks for any of these is refused.
+Use [deepvoid](https://github.com/skumagai3/deepvoid) for real work.
 
 ## What comes from `deepvoid`
 
@@ -62,6 +61,17 @@ paper's training protocol.
 ## Install
 
     pip install "deepvoid-torch @ git+https://github.com/skumagai3/deepvoid-torch"
+
+## Training
+
+    from deepvoid_torch.train import run
+    out = run("configs/research/tng_dm_baseline.yaml")       # a deepvoid config
+
+or `python -m deepvoid_torch.train CONFIG [--seeds 12 13 14]`. The run folder
+has the same files as a Keras run's, with `best.pt` and `last.pt` in place of
+`best.keras` and `last.keras`; the scores are computed by `deepvoid`'s own
+scoring code. `training.xla: true` compiles the model with `torch.compile`.
+TensorBoard logs are written if `tensorboard` is installed.
 
 ## Converting a Keras model
 
@@ -107,6 +117,9 @@ given explicitly to reproduce the Keras model:
 | tensor layout | (batch, x, y, z, channels) | (batch, channels, x, y, z) | PyTorch's, transposed at the model's input and output |
 | batch norm epsilon | 1e-3 | 1e-5 | 1e-3 |
 | batch norm momentum | 0.99, weight on the old running value | 0.1, weight on the new batch value | 1 - 0.99 = 0.01 |
+| Adam epsilon | 1e-7 | 1e-8 | 1e-7 |
+| `clipnorm` | each weight's gradient clipped on its own | `clip_grad_norm_` clips all together | each on its own |
+| float16 loss scale | starts at 2^15 | starts at 2^16 | 2^15 |
 | convolution weights | Glorot (Xavier) uniform | Kaiming uniform | Glorot uniform |
 | convolution biases | zeros | uniform | zeros |
 | model output | softmax class scores | (no convention) | logits; the softmax is applied where scores are needed |
