@@ -16,8 +16,9 @@ way.
 yet. So far it has the U-Net with spacing conditioning, dropout, strip
 pooling and deep supervision (no line-of-sight conditioning, distance or
 instance heads yet), a converter that copies the
-weights of a trained Keras model into it, and the losses (cross-entropy,
-Dice plus cross-entropy, deep supervision and voxel weights). Use
+weights of a trained Keras model into it, the losses (cross-entropy,
+Dice plus cross-entropy, deep supervision and voxel weights), and the crop
+sampler for slab splits (no wedges or line-of-sight channels yet). Use
 [deepvoid](https://github.com/skumagai3/deepvoid) for real work.
 
 ## What comes from `deepvoid`
