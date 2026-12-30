@@ -13,8 +13,9 @@ way.
 ## Status
 
 **This is very much a work in progress.** It cannot train or run a model
-yet. So far it has the plain U-Net (no spacing conditioning, deep
-supervision, strip pooling or dropout yet), a converter that copies the
+yet. So far it has the U-Net with spacing conditioning, dropout, strip
+pooling and deep supervision (no line-of-sight conditioning, distance or
+instance heads yet), a converter that copies the
 weights of a trained Keras model into it, and the losses (cross-entropy,
 Dice plus cross-entropy, deep supervision and voxel weights). Use
 [deepvoid](https://github.com/skumagai3/deepvoid) for real work.
@@ -68,8 +69,8 @@ paper's training protocol.
 
 Reading the `.keras` file needs Keras 3 (on any backend; TensorFlow is not
 required). The `.pt` file it writes needs only PyTorch. Models with layers
-not ported yet (spacing conditioning, deep supervision, strip pooling,
-dropout) are refused.
+not ported yet (line-of-sight conditioning, the distance and instance heads,
+UNETR) are refused.
 
 ## Checked against the published model
 
