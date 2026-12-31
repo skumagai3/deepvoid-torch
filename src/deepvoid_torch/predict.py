@@ -37,6 +37,27 @@ def save_model(model: UNet3D, architecture: dict, path: str | Path) -> None:
     tmp.replace(path)
 
 
+class TorchModel:
+    """A PyTorch model with Keras's ``predict_on_batch``, for code written for Keras models.
+
+    ``predict_on_batch`` takes a NumPy batch in the Keras layout, or for a
+    model conditioned on spacing the dict ``{"density": batch, "spacing": s}``
+    with s of shape (batch, 1, 1, 1, 1), and returns softmax class scores in
+    the Keras layout. ``deepvoid``'s ``Pretrained.predict`` calls nothing else.
+    """
+
+    def __init__(self, model: UNet3D, half: bool = False):
+        self.module, self._predict = model, predict_fn(model, half)
+
+    def predict_on_batch(self, batch):
+        if isinstance(batch, dict):
+            s = np.asarray(batch["spacing"]).reshape(-1)
+            if not np.all(s == s[0]):
+                raise ValueError("one spacing per batch is supported")
+            return self._predict(batch["density"], float(s[0]))
+        return self._predict(batch)
+
+
 def predict_fn(model: torch.nn.Module, half: bool = False):
     """``predict(batch, spacing)`` for ``deepvoid.scoring.evaluate_box``.
 

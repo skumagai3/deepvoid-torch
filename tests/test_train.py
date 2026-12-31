@@ -87,3 +87,35 @@ def test_refused_settings(tmp_path):
         d[path[-1]] = value
         with pytest.raises(NotImplementedError):
             check_ported(bad)
+
+
+def test_run_and_pretrained_predict_like_scoring(tmp_path):
+    """Run.predict and Pretrained.from_run give the same scores as evaluation's predictions."""
+    from deepvoid.catalog import Catalog
+
+    from deepvoid_torch.pretrained import Pretrained
+    from deepvoid_torch.runs import Run, find_runs
+
+    cfg = _toy(tmp_path)
+    out = run(cfg)
+    catalog = Catalog(tmp_path / "catalog.yaml")
+    r = Run(out, catalog)
+    assert [x.name for x in find_runs(out.parent, catalog)] == ["toy"]
+    scores = r.predict("d3")
+    assert scores.shape == (32, 32, 32, 4) and np.allclose(scores.sum(-1), 1, atol=1e-5)
+    p = Pretrained.from_run(out, catalog)
+    vol = catalog.load("d3")
+    direct = p.predict(vol.data, box_size=vol.box_size, spacing=3.0)
+    assert np.abs(direct - scores).max() < 1e-5
+    assert r.log["val_mcc"].shape == (2,) and r.finished
+
+
+def test_torch_model_takes_keras_style_batches():
+    from deepvoid_torch.models import UNet3D
+    from deepvoid_torch.predict import TorchModel
+    m = TorchModel(UNet3D(depth=2, base_filters=4, conditioning={"units": 4}))
+    x = np.random.default_rng(0).standard_normal((2, 8, 8, 8, 1)).astype(np.float32)
+    out = m.predict_on_batch({"density": x, "spacing": np.full((2, 1, 1, 1, 1), 5.0)})
+    assert out.shape == (2, 8, 8, 8, 4)
+    with pytest.raises(ValueError):
+        m.predict_on_batch({"density": x, "spacing": np.array([3.0, 5.0])})

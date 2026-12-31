@@ -73,6 +73,18 @@ has the same files as a Keras run's, with `best.pt` and `last.pt` in place of
 scoring code. `training.xla: true` compiles the model with `torch.compile`.
 TensorBoard logs are written if `tensorboard` is installed.
 
+## Predicting
+
+    from deepvoid_torch import pretrained
+    model = pretrained.load()          # the published model, downloaded and converted once
+    scores = model.predict(field, box_size=205.0, spacing=10.0)   # (n, n, n, 4)
+
+`pretrained.load` converts the published Keras file to `model.pt` the first
+time, which needs Keras 3 (the `convert` extra below). A PyTorch run folder
+works the same way as in `deepvoid`: `deepvoid_torch.runs.Run(folder).predict(name)`,
+or `deepvoid_torch.pretrained.Pretrained.from_run(folder)`. Inputs are built,
+scaled and checked by `deepvoid`'s own code.
+
 ## Converting a Keras model
 
     pip install "deepvoid-torch[convert] @ git+https://github.com/skumagai3/deepvoid-torch"
