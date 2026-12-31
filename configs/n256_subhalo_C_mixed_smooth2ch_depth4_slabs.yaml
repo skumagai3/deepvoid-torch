@@ -1,0 +1,33 @@
+# Keras and PyTorch trained from the same config (notebooks/02_compare_with_keras.ipynb).
+# deepvoid's coarse calibration setup (research notebook 32: 256^3 grids of 0.80 h^-1 Mpc cells,
+# depth 4, 16 base filters, 48^3 crops, at most 60 epochs with patience 8), in real space and split
+# into slabs along x in place of the radial wedges: the subhalos at mean separations 3, 5, 7 and
+# 10 h^-1 Mpc, each with a copy smoothed at sigma = half its separation. Slabs of 162 / 35 / 35
+# cells with 8-cell buffers. Scores on this grid compare only with other 256^3 scores.
+
+name: n256_subhalo_C_mixed_smooth2ch_depth4_slabs
+output: /content/drive/MyDrive/deepvoid_runs/torch_compare
+seed: 12
+
+data:
+  inputs: [tng300-3/n256/subhalos/L3, tng300-3/n256/subhalos/L5,
+           tng300-3/n256/subhalos/L7, tng300-3/n256/subhalos/L10]
+  labels: tng300-3/n256/mask
+  smoothing: {sigma_spacing: 0.5, keep_raw: true}
+  split: {fractions: [0.7, 0.15, 0.15], buffer: 8, axis: 0}
+
+model:
+  depth: 4
+  base_filters: 16
+
+training:
+  crop: 48
+  val_crop: 32                           # the validation slab is 35 cells thick
+  epochs: 60
+  rotate: true
+  val_batches: 16                        # per input
+  optimizer: {name: adamw, learning_rate: 1.0e-3, weight_decay: 1.0e-3, clipnorm: 1.0}
+  loss: {name: scce, class_weights: auto}
+  early_stopping: {monitor: val_mcc, patience: 8, min_delta: 0.002}
+
+evaluate: {crop: 64, margin: 16}
