@@ -11,7 +11,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Sam Kumagai" }]
 dependencies = [
-    "deepvoid @ git+https://github.com/skumagai3/deepvoid@c567b9e8511259367ac7c9745afb47ea41e0390e",
+    "deepvoid @ git+https://github.com/skumagai3/deepvoid@0011597fdd2baa3ace427e2862d324208831bcc0",
     "torch>=2.11",
 ]
 

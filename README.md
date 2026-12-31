@@ -15,8 +15,8 @@ way.
 **This is very much a work in progress.** It can train and score runs on a
 simulation box split into slabs or wedges, including radial redshift-space
 views with line-of-sight channels and line-of-sight conditioning, from the
-same configs as `deepvoid`, but no PyTorch run has been compared with a
-Keras run yet. Not ported yet: survey masks, the distance and instance
+same configs as `deepvoid`, and trains to the same scores as Keras (see
+"Trained side by side with Keras" below). Not ported yet: survey masks, the distance and instance
 heads, clDice, distillation, starting from another run (`init_from`), UNETR
 and the subcube protocols. A config that asks for any of these is refused.
 Use [deepvoid](https://github.com/skumagai3/deepvoid) for real work.
@@ -118,6 +118,35 @@ so the two frameworks agree to float16 rounding rather than exactly; the
 PyTorch model run in float16 is the closer comparison. In float32 it
 differs from Keras by at most 0.012 in a class score and gives the same
 class on 99.98% or more of test-slab voxels.
+
+## Trained side by side with Keras
+
+`notebooks/02_compare_with_keras.ipynb` trains the same configs with both
+frameworks, seeds 12, 13 and 14 each, on one L4 GPU. The two draw different
+random numbers, so the same seed doesn't give the same crops, and the runs
+should agree to within the spread between seeds rather than exactly.
+
+On a 256³ box in real space split into slabs
+(`configs/n256_subhalo_C_mixed_smooth2ch_depth4_slabs.yaml`), four-class
+MCC on the test slab, mean and standard deviation over the three seeds:
+
+| mean subhalo separation ($h^{-1}$ Mpc) | 3 | 5 | 7 | 10 |
+|---|---|---|---|---|
+| Keras | 0.8314 ± 0.0014 | 0.7769 ± 0.0007 | 0.7152 ± 0.0010 | 0.6264 ± 0.0010 |
+| PyTorch | 0.8317 ± 0.0005 | 0.7771 ± 0.0008 | 0.7137 ± 0.0006 | 0.6250 ± 0.0011 |
+
+`deepvoid`'s 256³ calibration pair, radial redshift-space views of the box
+split into wedges, with and without line-of-sight conditioning, compared on
+the best validation MCC each run logged (eight inputs pooled):
+
+| | Keras, seeds 12 / 13 / 14 | PyTorch, seeds 12 / 13 / 14 |
+|---|---|---|
+| no line of sight | 0.532 / 0.531 / 0.536 | 0.529 / 0.531 / 0.532 |
+| line-of-sight conditioned | 0.544 / 0.550 / 0.545 | 0.534 / 0.548 / 0.544 |
+
+Every difference is within one or two standard deviations of the seed
+spread. On the same GPU a slab run took 10.8 to 11.9 min with Keras and 6.4
+to 8.6 min with PyTorch, test scoring included.
 
 ## Matching the Keras version
 
