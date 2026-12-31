@@ -13,9 +13,10 @@ way.
 ## Status
 
 **This is very much a work in progress.** It can train and score runs on a
-periodic box split into slabs, from the same configs as `deepvoid`, but no
-PyTorch run has been compared with a Keras run yet. Not ported yet: wedge
-splits and line-of-sight channels, survey masks, the distance and instance
+simulation box split into slabs or wedges, including radial redshift-space
+views with line-of-sight channels and line-of-sight conditioning, from the
+same configs as `deepvoid`, but no PyTorch run has been compared with a
+Keras run yet. Not ported yet: survey masks, the distance and instance
 heads, clDice, distillation, starting from another run (`init_from`), UNETR
 and the subcube protocols. A config that asks for any of these is refused.
 Use [deepvoid](https://github.com/skumagai3/deepvoid) for real work.
@@ -92,8 +93,7 @@ scaled and checked by `deepvoid`'s own code.
 
 Reading the `.keras` file needs Keras 3 (on any backend; TensorFlow is not
 required). The `.pt` file it writes needs only PyTorch. Models with layers
-not ported yet (line-of-sight conditioning, the distance and instance heads,
-UNETR) are refused.
+not ported yet (the distance and instance heads, UNETR) are refused.
 
 ## Checked against the published model
 

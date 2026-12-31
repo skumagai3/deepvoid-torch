@@ -6,9 +6,10 @@ README). The model returns logits; the softmax is applied where class
 scores are needed.
 
 Options, all off by default as in ``deepvoid``: spacing conditioning (FiLM,
-``conditioning``), dropout after the bottleneck, strip pooling after the
-bottleneck (``strip_pool``) and deep supervision. Line-of-sight
-conditioning, the distance head and the instance heads are not ported yet.
+``conditioning``), line-of-sight conditioning (``los_conditioning``),
+dropout after the bottleneck, strip pooling after the bottleneck
+(``strip_pool``) and deep supervision. The distance head and the instance
+heads are not ported yet.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from .film import FiLM, SpacingEmbedding
+from .film import FiLM, LineOfSightEmbedding, SpacingEmbedding
 
 
 def _glorot(conv: nn.Module) -> nn.Module:
@@ -116,7 +117,14 @@ class UNet3D(nn.Module):
 
     ``conditioning`` (e.g. ``{"units": 32, "noise": 0.1}``): the model also
     takes the tracer spacing of each sample, ``spacing`` of shape (batch,),
-    and every block is conditioned on it (``film.py``). ``dropout``: element-wise
+    and every block is conditioned on it (``film.py``).
+    ``los_conditioning`` (``{"blocks": [...], "units": 32}``; block names
+    ``enc0`` ... ``bottom`` ... ``dec0``): the last ``n_los`` input channels
+    are the line-of-sight channels. They stay part of the input, and in each
+    named block they also scale and shift the features per voxel after every
+    normalization: averaged over 2^level cells to the block's resolution,
+    embedded by one shared :class:`LineOfSightEmbedding`, and applied by
+    FiLM. Not with ``conditioning``. ``dropout``: element-wise
     dropout after the bottleneck, as Keras's ``Dropout``. ``strip_pool``
     (``{"axes": [...], "length": n}``): a :class:`StripContext` after the
     bottleneck. ``deep_supervision``: extra 1x1x1 heads ``ds1`` ...
@@ -128,7 +136,8 @@ class UNet3D(nn.Module):
     def __init__(self, depth: int = 4, base_filters: int = 16, n_classes: int = 4,
                  in_channels: int = 1, batch_norm: bool = True, bn_momentum: float = 0.99,
                  dropout: float = 0.0, conditioning: dict | None = None,
-                 deep_supervision: bool = False, strip_pool: dict | None = None):
+                 deep_supervision: bool = False, strip_pool: dict | None = None,
+                 los_conditioning: dict | None = None, n_los: int = 4):
         super().__init__()
         self.depth = depth
         self.conditioned = conditioning is not None
@@ -137,14 +146,27 @@ class UNet3D(nn.Module):
         if self.conditioned:
             self.spacing_embedding = SpacingEmbedding(**conditioning)
             units = self.spacing_embedding.units
-        block = dict(batch_norm=batch_norm, bn_momentum=bn_momentum, embedding_units=units)
+        self.los_blocks, self.n_los = {}, int(n_los)    # block name -> resolution level
+        if los_conditioning is not None:
+            if self.conditioned:
+                raise ValueError("los_conditioning and conditioning cannot be combined")
+            if in_channels <= self.n_los:
+                raise ValueError(f"los_conditioning needs more than {self.n_los} input channels")
+            self.los_embedding = LineOfSightEmbedding(self.n_los, los_conditioning.get("units", 32))
+            self.los_blocks = {b: depth - 1 if b == "bottom" else int(b[3:])
+                               for b in los_conditioning["blocks"]}
+
+        def block(name):
+            emb = self.los_embedding.units if name in self.los_blocks else units
+            return dict(batch_norm=batch_norm, bn_momentum=bn_momentum, embedding_units=emb)
+
         channels = in_channels
         for level in range(depth - 1):
             filters = base_filters * 2 ** level
-            self.add_module(f"enc{level}", ConvBlock(channels, filters, **block))
+            self.add_module(f"enc{level}", ConvBlock(channels, filters, **block(f"enc{level}")))
             channels = filters
         filters = base_filters * 2 ** (depth - 1)
-        self.bottom = ConvBlock(channels, filters, **block)
+        self.bottom = ConvBlock(channels, filters, **block("bottom"))
         self.bottom_strip = (StripContext(filters, strip_pool["axes"], strip_pool["length"])
                              if strip_pool else None)
         self.bottom_dropout = nn.Dropout(dropout) if dropout else None
@@ -155,7 +177,7 @@ class UNet3D(nn.Module):
             up = _glorot(nn.ConvTranspose3d(channels, filters, 2, stride=2))
             self.add_module(f"dec{level}_up", up)
             # the upsampled features and the skip connection, concatenated
-            self.add_module(f"dec{level}", ConvBlock(2 * filters, filters, **block))
+            self.add_module(f"dec{level}", ConvBlock(2 * filters, filters, **block(f"dec{level}")))
             channels = filters
             coarse_channels[level] = filters
         self.logits = _glorot(nn.Conv3d(channels, n_classes, 1))
@@ -179,12 +201,20 @@ class UNet3D(nn.Module):
         if self.conditioned and spacing is None:
             raise ValueError("this model is conditioned on spacing: pass spacing")
         emb = self.spacing_embedding(spacing) if self.conditioned else None
+        at = {}                                    # block name -> its embedding
+        if self.los_blocks:
+            los, per_level = x[:, -self.n_los:], {}
+            for name, level in self.los_blocks.items():
+                if level not in per_level:
+                    pooled = los if level == 0 else F.avg_pool3d(los, 2 ** level)
+                    per_level[level] = self.los_embedding(pooled)
+                at[name] = per_level[level]
         skips = []
         for level in range(self.depth - 1):
-            x = self.get_submodule(f"enc{level}")(x, emb)
+            x = self.get_submodule(f"enc{level}")(x, at.get(f"enc{level}", emb))
             skips.append(x)
             x = F.max_pool3d(x, 2)
-        x = self.bottom(x, emb)
+        x = self.bottom(x, at.get("bottom", emb))
         if self.bottom_strip is not None:
             x = self.bottom_strip(x)
         if self.bottom_dropout is not None:
@@ -193,7 +223,7 @@ class UNet3D(nn.Module):
         for level in reversed(range(self.depth - 1)):
             x = self.get_submodule(f"dec{level}_up")(x)
             x = torch.cat([x, skips[level]], dim=1)
-            x = self.get_submodule(f"dec{level}")(x, emb)
+            x = self.get_submodule(f"dec{level}")(x, at.get(f"dec{level}", emb))
             coarse[level] = x
         outputs = [self.logits(x)]
         if heads and self.deep_supervision:

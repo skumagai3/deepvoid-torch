@@ -79,7 +79,7 @@ def test_refused_settings(tmp_path):
     check_ported(cfg)
     for path, value in ((("training", "loss", "cldice"), {"weight": 0.3, "iterations": 5}),
                         (("model", "arch"), "unetr"), (("training", "distill"), {"teacher": "x"}),
-                        (("data", "split", "method"), "wedges")):
+                        (("data", "split", "method"), "rotated_subcubes")):
         bad = json.loads(json.dumps(cfg))
         d = bad
         for k in path[:-1]:
@@ -119,3 +119,64 @@ def test_torch_model_takes_keras_style_batches():
     assert out.shape == (2, 8, 8, 8, 4)
     with pytest.raises(ValueError):
         m.predict_on_batch({"density": x, "spacing": np.array([3.0, 5.0])})
+
+
+@pytest.mark.parametrize("variant", ["no channels", "channels", "conditioned, no distance, wedges",
+                                     "conditioned, wedges"])
+def test_tiny_radial_runs(tmp_path, variant):
+    """Radial views of a 64^3 box (one shifted), on slabs or wedges, as deepvoid's test_line_of_sight."""
+    from deepvoid.catalog import Catalog
+    from deepvoid.split import Wedge, load_split
+
+    from deepvoid_torch.pretrained import Pretrained
+    from deepvoid_torch.runs import Run
+    n, box = 64, 128.0
+    rng = np.random.default_rng(1)
+    labels = rng.integers(0, 4, (n, n, n)).astype(np.uint8)
+    save_volume(Volume(labels, box, {}), tmp_path / "m.npz")
+    for name in ("a", "b"):
+        save_volume(Volume(rng.random((n, n, n)).astype(np.float32) + 0.1, box, {}),
+                    tmp_path / f"{name}.npz", dtype="float32")
+    spec = {"simulations": {"toy": {"box_size": box}},
+            "datasets": {"m": {"file": "m.npz", "sim": "toy", "field": "mask"},
+                         "t/L3/rad": {"file": "a.npz", "sim": "toy", "spacing": 3.0,
+                                      "rsd": "radial", "observer": [0, 0, 0]},
+                         "t/L3/rad-shift": {"file": "b.npz", "sim": "toy", "spacing": 3.0,
+                                            "rsd": "radial", "observer": [0, 0, 0],
+                                            "grid_shift_cells": [0, 32, 32]}}}
+    (tmp_path / "catalog.yaml").write_text(yaml.safe_dump(spec))
+    wedges = variant.endswith("wedges")
+    cfg = {"name": "toy_radial", "output": str(tmp_path / "runs"), "catalog": str(tmp_path / "catalog.yaml"),
+           "data": {"inputs": ["t/L3/rad", "t/L3/rad-shift"], "labels": "m",
+                    "split": ({"method": "wedges", "layout": "middle", "fractions": [0.66, 0.17, 0.17],
+                               "buffer": 0} if wedges else {"buffer": 2, "fractions": [0.5, 0.25, 0.25]}),
+                    "smoothing": {"sigma_spacing": 0.5},
+                    "line_of_sight": {"observer": [0, 0, 0], "channels": variant != "no channels",
+                                      "distance": "no distance" not in variant}},
+           "model": {"depth": 2, "base_filters": 4,
+                     "los_conditioning": ({"blocks": "all", "units": 4} if variant.startswith("conditioned")
+                                          else None)},
+           "training": {"crop": 16, "val_crop": 8, "batch_size": 2, "steps_per_epoch": 2,
+                        "val_batches": 1, "epochs": 1, "mixed_precision": False, "xla": False},
+           "evaluate": {"crop": 16, "margin": 4, "batch_size": 2}}
+    out = run(cfg)
+    scores = json.loads((out / "test_scores.json").read_text())
+    assert set(scores) == {"t/L3/rad", "t/L3/rad-shift"}
+    regions = load_split(json.loads((out / "split.json").read_text()))
+    if wedges:
+        assert all(isinstance(r, Wedge) for r in regions.values())
+        test = regions["test"].mask(n)
+        for name in scores:                     # every test voxel scored, in each view's own frame
+            assert np.array(scores[name]["confusion_matrix"]).sum() == test.sum()
+    for result in scores.values():
+        assert set(result["subsets"]) == {"box_edge_0-10", "box_edge_10-20", "box_edge_>=20"}
+    catalog = Catalog(tmp_path / "catalog.yaml")
+    r = Run(out, catalog)
+    if variant != "no channels":
+        n_los = 4 if "no distance" not in variant else 3
+        assert r.model.module.n_los == n_los or not r.model.module.los_blocks
+    scores_run = r.predict("t/L3/rad")
+    model = Pretrained.from_run(out, catalog, inputs=["t/L3/rad"])
+    vol = catalog.load("t/L3/rad")
+    direct = model.predict(vol.data, box_size=box, spacing=3.0)
+    assert np.abs(direct - scores_run).max() < 1e-5

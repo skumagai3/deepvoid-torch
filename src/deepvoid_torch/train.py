@@ -42,11 +42,12 @@ import numpy as np
 import torch
 
 from deepvoid.catalog import Catalog
-from deepvoid.config import check_line_of_sight, check_unique_labels, load_config, save_config
+from deepvoid.config import (check_line_of_sight, check_unique_labels, load_config, n_los_channels,
+                             save_config)
 from deepvoid.evaluate import scores
 from deepvoid.inputs import n_channels
 from deepvoid.labels import CLASS_NAMES
-from deepvoid.run_setup import _check_same_config, _label, prepare
+from deepvoid.run_setup import _check_same_config, _label, _shift, prepare
 from deepvoid.scoring import evaluate_box
 from deepvoid.stopping import Stopper
 
@@ -69,14 +70,10 @@ def check_ported(cfg: dict) -> None:
         missing.append("data.survey")
     if d["subcubes"] is not None:
         missing.append("data.subcubes")
-    if d["line_of_sight"]:
-        missing.append("data.line_of_sight")
-    if (d["split"].get("method") or "slabs") != "slabs":
+    if (d["split"].get("method") or "slabs") not in ("slabs", "wedges"):
         missing.append(f"data.split.method {d['split']['method']!r}")
     if m.get("arch", "unet") != "unet":
         missing.append(f"model.arch {m['arch']!r}")
-    if m.get("los_conditioning"):
-        missing.append("model.los_conditioning")
     for key in ("distill", "init_from"):
         if tr[key]:
             missing.append(f"training.{key}")
@@ -97,7 +94,8 @@ def architecture(cfg: dict) -> dict:
                                        cfg["data"]["survey"], cfg["data"].get("extra_channels")),
                 batch_norm=m["batch_norm"], bn_momentum=m["bn_momentum"], dropout=m["dropout"],
                 conditioning=m["conditioning"], deep_supervision=m["deep_supervision"],
-                strip_pool=m["strip_pool"])
+                strip_pool=m["strip_pool"], los_conditioning=m.get("los_conditioning"),
+                n_los=n_los_channels(cfg["data"]["line_of_sight"]))
 
 
 def run(config, seed: int | None = None, catalog: Catalog | None = None) -> Path:
@@ -137,6 +135,7 @@ def run(config, seed: int | None = None, catalog: Catalog | None = None) -> Path
                              batch_size=tr["batch_size"], steps_per_epoch=tr["steps_per_epoch"],
                              rotate=tr["rotate"], seed=cfg["seed"], spacings=s.spacings,
                              curriculum=tr["curriculum"], thin_wall=s.thin_wall,
+                             line_of_sight=s.los, shifts=[_shift(catalog, n) for n in s.names],
                              data_device=tr["data_device"], device=device)
     if s.thin_wall is not None:
         if s.n_outputs > 1:
@@ -153,6 +152,7 @@ def run(config, seed: int | None = None, catalog: Catalog | None = None) -> Path
                              batch_size=tr["batch_size"], steps_per_epoch=tr["val_batches"],
                              rotate=False, seed=cfg["seed"] + 1,
                              spacings=[s.spacings[i]] if s.conditioned else None,
+                             line_of_sight=s.los, shifts=[_shift(catalog, name)],
                              data_device="cpu", device="cpu")
         val_batches[_label(name)] = [source.batch_at(j) for j in range(len(source))]
         del source

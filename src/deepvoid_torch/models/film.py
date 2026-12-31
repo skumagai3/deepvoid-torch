@@ -15,6 +15,10 @@ Here the spacing is a tensor of shape (batch,), one value per sample, and the
 embedding (batch, units); FiLM reshapes gamma and beta to (batch, channels,
 1, 1, 1) so they broadcast over the grid. In Keras both carry the grid's
 axes as length-1 dimensions instead, (batch, 1, 1, 1, units).
+
+The same FiLM layer conditions on the line of sight, with one embedding per
+voxel (``LineOfSightEmbedding``), as SPADE (Park et al. 2019) conditions on a
+layout map at the normalization layers.
 """
 
 from __future__ import annotations
@@ -54,8 +58,32 @@ class SpacingEmbedding(nn.Module):
         return F.silu(self.dense2(F.silu(self.dense1(log_lam))))
 
 
+class LineOfSightEmbedding(nn.Module):
+    """Per-voxel embedding of the line-of-sight channels (unit vector, distance).
+
+    Two dense layers with SiLU applied at every voxel, as
+    ``deepvoid.models.film.LineOfSightEmbedding``; the same module embeds the
+    channels averaged to each block's resolution. Input and output are
+    channels-first, (batch, channels, x, y, z).
+    """
+
+    def __init__(self, n_los: int = 4, units: int = 32):
+        super().__init__()
+        self.units = int(units)
+        self.dense1 = _glorot(nn.Linear(n_los, self.units))
+        self.dense2 = _glorot(nn.Linear(self.units, self.units))
+
+    def forward(self, los: torch.Tensor) -> torch.Tensor:
+        h = los.movedim(1, -1)                     # Linear acts on the last axis
+        return F.silu(self.dense2(F.silu(self.dense1(h)))).movedim(-1, 1)
+
+
 class FiLM(nn.Module):
-    """Scale and shift each channel of ``x`` by amounts computed from an embedding."""
+    """Scale and shift each channel of ``x`` by amounts computed from an embedding.
+
+    The embedding is one vector per sample, (batch, units), broadcast over the
+    grid, or one per voxel, (batch, units, x, y, z), at ``x``'s resolution.
+    """
 
     def __init__(self, channels: int, units: int):
         super().__init__()
@@ -65,6 +93,10 @@ class FiLM(nn.Module):
         nn.init.zeros_(self.proj.bias)
 
     def forward(self, x: torch.Tensor, embedding: torch.Tensor) -> torch.Tensor:
-        gamma, beta = self.proj(embedding).to(x.dtype).chunk(2, dim=1)
-        shape = (-1, self.channels, 1, 1, 1)
-        return x * (1.0 + gamma.reshape(shape)) + beta.reshape(shape)
+        if embedding.dim() == 2:
+            gamma, beta = self.proj(embedding).to(x.dtype).chunk(2, dim=1)
+            shape = (-1, self.channels, 1, 1, 1)
+            return x * (1.0 + gamma.reshape(shape)) + beta.reshape(shape)
+        gb = self.proj(embedding.movedim(1, -1)).movedim(-1, 1).to(x.dtype)
+        gamma, beta = gb.chunk(2, dim=1)
+        return x * (1.0 + gamma) + beta

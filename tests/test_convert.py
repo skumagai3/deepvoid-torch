@@ -25,6 +25,12 @@ OPTIONS = {
     "dropout": dict(depth=3, in_channels=2, dropout=0.2),
     "strip pooling": dict(depth=3, in_channels=2, strip_pool={"axes": ["x", "z"], "length": 3}),
     "deep supervision": dict(depth=3, in_channels=2, deep_supervision=True),
+    "line-of-sight conditioning": dict(depth=3, in_channels=6, n_los=4,
+                                       los_conditioning={"blocks": ["enc0", "enc1", "bottom", "dec1", "dec0"],
+                                                         "units": 8}),
+    "line-of-sight, some blocks, no distance": dict(depth=4, in_channels=5, n_los=3,
+                                                    los_conditioning={"blocks": ["enc1", "bottom"],
+                                                                      "units": 4}),
     "all": dict(depth=4, in_channels=2, conditioning={"units": 8}, dropout=0.1,
                 strip_pool={"axes": ["z"], "length": 3}, deep_supervision=True),
 }
@@ -106,4 +112,10 @@ def test_unported_options_refused():
     with pytest.raises(NotImplementedError):
         from_keras(unet3d(depth=3, distance_head=True))
     with pytest.raises(NotImplementedError):
-        from_keras(unet3d(depth=3, in_channels=6, los_conditioning={"blocks": ["bottom"]}))
+        from_keras(unet3d(depth=3, instance_heads="flow"))
+
+
+def test_line_of_sight_architecture_read_back():
+    arch = architecture(unet3d(**OPTIONS["line-of-sight, some blocks, no distance"]))
+    assert arch["los_conditioning"] == {"blocks": ["bottom", "enc1"], "units": 4}
+    assert arch["n_los"] == 3

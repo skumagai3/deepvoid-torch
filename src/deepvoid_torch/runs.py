@@ -20,6 +20,7 @@ import numpy as np
 
 from deepvoid.inputs import smoothing_edges
 from deepvoid.predict import predict_volume
+from deepvoid.run_setup import _extra_channels
 from deepvoid.runs import Run as KerasRun
 
 from .predict import TorchModel, load_model
@@ -43,14 +44,15 @@ class Run(KerasRun):
     def predict(self, name: str | None = None, output: str = "classes", **evaluate) -> np.ndarray:
         """Class scores (n, n, n, 4) for a whole box, as in evaluation.
 
-        ``evaluate`` overrides the run's evaluate settings (crop, margin,
+        Line-of-sight channels, if the run has them, come from its saved
+        observer and distance statistics. ``evaluate`` overrides the run's evaluate settings (crop, margin,
         batch_size, tta, out_dtype). Only ``output="classes"`` is ported.
         """
         if output != "classes":
             raise NotImplementedError(f"output {output!r} is not ported to PyTorch yet")
         norms = json.loads((self.path / "normalization.json").read_text())
-        if norms.get("#line_of_sight"):
-            raise NotImplementedError("line-of-sight channels are not ported to PyTorch yet")
+        los = norms.get("#line_of_sight")
+        los = los if los is not None and los.get("channels", True) else None
         out_dtype = evaluate.pop("out_dtype", np.float32)
         ev = {**self.config["evaluate"], **evaluate}
         name = name or self.config["data"]["inputs"][0]
@@ -64,6 +66,7 @@ class Run(KerasRun):
             fn = model.predict_on_batch
         return predict_volume(fn, self.input(name), crop=ev["crop"], margin=ev["margin"],
                               batch_size=ev["batch_size"], tta=ev["tta"], out_dtype=out_dtype,
+                              extra_channels=_extra_channels(los),
                               periodic=smoothing_edges(self.catalog.info(name)) == "wrap")
 
 

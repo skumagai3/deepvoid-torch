@@ -17,8 +17,8 @@ kernels as (kx, ky, kz, in, out) and transposed-convolution kernels as
 directly: gamma, beta, moving mean, moving variance -> weight, bias,
 running_mean, running_var. Dense layers (the spacing embedding and FiLM)
 store their kernel as (in, out), PyTorch's Linear as (out, in): transposed.
-Models with layers not ported yet (line-of-sight conditioning, the distance
-and instance heads, UNETR) are refused.
+Models with layers not ported yet (the distance and instance heads, UNETR)
+are refused.
 """
 
 from __future__ import annotations
@@ -34,8 +34,7 @@ from .models import UNet3D
 KERNEL_AXES = (4, 3, 0, 1, 2)      # Keras kernel axes in PyTorch order
 
 # Keras layers of options deepvoid-torch can't build yet
-NOT_PORTED = {"los_embedding": "line-of-sight conditioning", "los_channels": "line-of-sight conditioning",
-              "distance_conv": "the distance head", "flow_conv": "the flow head",
+NOT_PORTED = {"distance_conv": "the distance head", "flow_conv": "the flow head",
               "center_conv": "the instance heads", "offset_conv": "the instance heads"}
 
 
@@ -60,6 +59,12 @@ def architecture(keras_model) -> dict:
     if "spacing_embedding" in names:
         c = keras_model.get_layer("spacing_embedding").get_config()
         arch["conditioning"] = {"units": c["units"], "noise": c["noise"], "seed": c["seed"]}
+    if "los_embedding" in names:
+        blocks = [b for b in ["bottom"] + [f"{p}{i}" for p in ("enc", "dec") for i in range(arch["depth"])]
+                  if f"{b}_film1" in names]
+        arch["los_conditioning"] = {"blocks": blocks,
+                                    "units": keras_model.get_layer("los_embedding").get_config()["units"]}
+        arch["n_los"] = int(keras_model.get_layer("los_channels").get_config()["count"])
     if "bottom_dropout" in names:
         arch["dropout"] = float(keras_model.get_layer("bottom_dropout").rate)
     if "ds1" in names:
@@ -81,7 +86,7 @@ def _torch_name(name: str) -> str:
         return f"bottom_strip.conv_{m[1]}"
     if name == "bottom_strip_out":
         return "bottom_strip.out"
-    return name               # dec{l}_up, logits, ds{l}_logits, spacing_embedding
+    return name               # dec{l}_up, logits, ds{l}_logits, spacing_embedding, los_embedding
 
 
 def state_dict(keras_model) -> dict[str, torch.Tensor]:
@@ -103,7 +108,7 @@ def state_dict(keras_model) -> dict[str, torch.Tensor]:
             # Dense kernel (units, 2 * channels) -> Linear weight (2 * channels, units)
             kernel, bias = layer.proj.get_weights()
             out[f"{name}.proj.weight"], out[f"{name}.proj.bias"] = kernel.T, bias
-        elif kind == "SpacingEmbedding":
+        elif kind in ("SpacingEmbedding", "LineOfSightEmbedding"):
             for dense in ("dense1", "dense2"):
                 kernel, bias = getattr(layer, dense).get_weights()
                 out[f"{name}.{dense}.weight"], out[f"{name}.{dense}.bias"] = kernel.T, bias
